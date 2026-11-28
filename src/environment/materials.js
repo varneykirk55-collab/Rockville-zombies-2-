@@ -36,3 +36,31 @@ export function loadCityMaterials(renderer) {
   sky.mapping = THREE.EquirectangularReflectionMapping;
   return { asphalt, concrete, brick, masonry, roof, grass, wood, sky, ready: Promise.all(pending) };
 }
+
+export function createPavementMaterial(surface, sidewalk = false) {
+  const material = new THREE.MeshStandardMaterial({
+    ...surface,
+    color: sidewalk ? 0xc5c4bb : 0xc2c2bc,
+    roughness: .98,
+  });
+  material.onBeforeCompile = shader => {
+    const surfaceResponse = sidewalk ? `
+      vec2 slab = vMapUv * vec2(1.0, 0.83);
+      vec2 cell = floor(slab);
+      vec2 seam = min(fract(slab), 1.0 - fract(slab));
+      vec2 aa = max(fwidth(slab), vec2(0.002));
+      vec2 joint = smoothstep(vec2(0.008), vec2(0.008) + aa, seam);
+      float slabTone = fract(sin(dot(cell, vec2(13.9, 71.7))) * 143.76);
+      diffuseColor.rgb *= (0.91 + slabTone * 0.14) * mix(0.71, 1.0, joint.x * joint.y);
+    ` : `
+      vec2 p = vMapUv * 0.34;
+      float pavementTone = sin(p.x + sin(p.y * 1.1)) * sin(p.y * 1.43 - p.x * 0.61);
+      diffuseColor.rgb *= 1.05 + pavementTone * 0.13;
+    `;
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      ${surfaceResponse}
+    `);
+  };
+  material.customProgramCacheKey = () => sidewalk ? 'concrete-joints' : 'asphalt-tone';
+  return material;
+}

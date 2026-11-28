@@ -1,15 +1,14 @@
 import * as THREE from 'three';
 import { DOWNTOWN, METRO_SPAN } from './config.js';
 import { addFrontages } from './environment/frontages.js';
+import { addWindowBatch, createWindowMaterial } from './environment/windows.js';
 import { lonLatToWorld, nextFrame } from './utils.js';
 
 const warm = [0xb48167, 0xcfb797, 0xb98f76, 0xd2bca5];
 const cool = [0xb8b8ad, 0xa4aeb0, 0xadaba0, 0xc2b59d];
 const focus = lonLatToWorld(DOWNTOWN.longitude, DOWNTOWN.latitude);
-const glassColors = [0x35545f, 0x516b74, 0x45616b, 0x5c767d, 0x796851];
-const white = new THREE.Color(0xffffff);
+const glassColors = [0xb7c1bf, 0xc3ccd0, 0xaeb7bc, 0xd2d3c9, 0xc1b6a6];
 const roofTint = new THREE.Color(0xb1aba0);
-const RIDGE_M = 2;
 
 function variation(id) {
   return (Math.imul(id ^ (id >>> 16), 0x45d9f3b) >>> 0) / 0x100000000;
@@ -147,30 +146,49 @@ function triangulate(polygon) {
   return { faces: faces ?? [], flat };
 }
 
-function addRoof(batch, polygon, yOf, color, upward = true) {
+function splitAtRidge(points, offset) {
+  if (!offset) return [points];
+  const distances = points.map(point => offset(point.x, point.z));
+  if (distances.every(d => d >= 0) || distances.every(d => d <= 0)) return [points];
+  const halves = [[], []];
+  for (let i = 0; i < points.length; i++) {
+    const next = (i + 1) % points.length;
+    const a = points[i], b = points[next];
+    const from = distances[i], to = distances[next];
+    if (from <= 0) halves[0].push(a);
+    if (from >= 0) halves[1].push(a);
+    if (from * to < 0) {
+      const t = from / (from - to);
+      const crossing = { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
+      for (const half of halves) half.push(crossing);
+    }
+  }
+  return halves;
+}
+
+function addRoof(batch, polygon, yOf, color, upward = true, ridgeOffset) {
   const { faces, flat } = triangulate(polygon);
   for (const face of faces) {
-    const tri = face.map(index => {
-      const point = flat[index];
-      return { x: point.x, y: yOf(point.x, point.z), z: point.z };
-    });
-    const abx = tri[1].x - tri[0].x;
-    const aby = tri[1].y - tri[0].y;
-    const abz = tri[1].z - tri[0].z;
-    const acx = tri[2].x - tri[0].x;
-    const acy = tri[2].y - tri[0].y;
-    const acz = tri[2].z - tri[0].z;
-    let nx = aby * acz - abz * acy;
-    let ny = abz * acx - abx * acz;
-    let nz = abx * acy - aby * acx;
-    if ((ny >= 0) !== upward) {
-      tri.reverse();
-      nx = -nx; ny = -ny; nz = -nz;
-    }
-    const length = Math.hypot(nx, ny, nz) || 1;
-    nx /= length; ny /= length; nz /= length;
-    for (const point of tri) {
-      pushVertex(batch, point.x, point.y, point.z, nx, ny, nz, point.x / 4, point.z / 4, color);
+    for (const ring of splitAtRidge(face.map(index => flat[index]), ridgeOffset)) {
+      for (let index = 2; index < ring.length; index++) {
+        const tri = [ring[0], ring[index - 1], ring[index]].map(({ x, z }) => ({ x, y: yOf(x, z), z }));
+        const [a, b, c] = tri;
+        const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z;
+        const acx = c.x - a.x, acy = c.y - a.y, acz = c.z - a.z;
+        let nx = aby * acz - abz * acy;
+        let ny = abz * acx - abx * acz;
+        let nz = abx * acy - aby * acx;
+        if ((ny >= 0) !== upward) {
+          tri.reverse();
+          nx = -nx; ny = -ny; nz = -nz;
+        }
+        const length = Math.hypot(nx, ny, nz);
+        if (length < 1e-8) continue;
+        for (const point of tri) {
+          pushVertex(batch, point.x, point.y, point.z, nx / length, ny / length, nz / length,
+            point.x / 4, point.z / 4, color);
+        }
+      }
     }
   }
 }
@@ -215,71 +233,14 @@ function buildMesh(group, batch, material, name, castShadow) {
   return batch.position.length / 3;
 }
 
-function windowMaterials() {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 96;
-  const ctx = canvas.getContext('2d');
-  const reflection = ctx.createLinearGradient(4, 0, 72, 98);
-  reflection.addColorStop(0, '#a1bdd1');
-  reflection.addColorStop(0.43, '#758b93');
-  reflection.addColorStop(0.58, '#535c5f');
-  reflection.addColorStop(1, '#637076');
-  ctx.fillStyle = reflection;
-  ctx.fillRect(0, 0, 96, 96);
-  ctx.fillStyle = 'rgba(213, 226, 232, 0.20)';
-  ctx.beginPath();
-  ctx.moveTo(9, 0);
-  ctx.lineTo(30, 0);
-  ctx.lineTo(82, 96);
-  ctx.lineTo(65, 96);
-  ctx.fill();
-  ctx.fillStyle = '#40454a';
-  ctx.fillRect(46, 0, 3, 96);
-  ctx.fillRect(0, 32, 96, 3);
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  return {
-    geometry: new THREE.PlaneGeometry(1, 1),
-    frame: new THREE.MeshStandardMaterial({ color: 0x54504a, roughness: 0.61, metalness: 0.23 }),
-    glass: new THREE.MeshStandardMaterial({
-      color: white, map, roughness: 0.4, metalness: 0.10, emissive: 0x344450, emissiveIntensity: 0.3,
-    }),
-  };
-}
-
-function addWindows(group, windows, materials) {
-  if (!windows.length) return;
-  const frames = new THREE.InstancedMesh(materials.geometry, materials.frame, windows.length);
-  const panes = new THREE.InstancedMesh(materials.geometry, materials.glass, windows.length);
-  frames.name = 'Window frames';
-  panes.name = 'Glass';
-  const dummy = new THREE.Object3D();
-  const color = new THREE.Color();
-  windows.forEach((item, index) => {
-    dummy.position.set(item.x, item.y, item.z);
-    dummy.rotation.y = item.angle;
-    dummy.scale.set(item.width + 0.1, item.height + 0.1, 0.08);
-    dummy.updateMatrix();
-    frames.setMatrixAt(index, dummy.matrix);
-    dummy.position.x += Math.sin(item.angle) * 0.012;
-    dummy.position.z += Math.cos(item.angle) * 0.012;
-    dummy.scale.set(item.width, item.height, 0.035);
-    dummy.updateMatrix();
-    panes.setMatrixAt(index, dummy.matrix);
-    panes.setColorAt(index, color.setHex(item.color));
-  });
-  frames.receiveShadow = panes.receiveShadow = true;
-  group.add(frames, panes);
-}
-
-function facade(windows, a, b, baseA, baseB, topA, topB, seed, spacing, nx, nz, sampleGameY, audit, detailed) {
+function facade(windows, a, b, baseA, baseB, topA, topB, seed, spacing, nx, nz, sampleGameY, audit, detailed, style) {
   const dx = b.x - a.x;
   const dz = b.z - a.z;
   const length = Math.hypot(dx, dz);
   const count = Math.floor((length - 0.8) / spacing);
   if (count < 1 || length < 1.2) return;
   const bay = length / (count + 1);
-  const width = Math.min(detailed ? 2.4 : 1.75, bay * (detailed ? 0.69 : 0.55));
+  const width = Math.min(style === 0 ? 1.18 : detailed ? 2.4 : 1.75, bay * (style === 1 ? 0.75 : 0.53));
   for (let col = 1; col <= count; col++) {
     const t = col / (count + 1);
     // Sit the opening in the wall face. A few centimetres of proud glass reads
@@ -296,7 +257,7 @@ function facade(windows, a, b, baseA, baseB, topA, topB, seed, spacing, nx, nz, 
     for (let row = 0; row < rows; row++) {
       const bandBottom = sill + row * (head - sill) / rows;
       const bandTop = sill + (row + 1) * (head - sill) / rows;
-      const height = Math.min(detailed ? 1.95 : 1.48, (bandTop - bandBottom) * 0.68);
+      const height = Math.min(style === 0 ? 2.05 : detailed ? 1.89 : 1.56, (bandTop - bandBottom) * 0.68);
       const y = (bandBottom + bandTop) / 2;
       if (y - height / 2 < ground + 0.2 || y + height / 2 > head + 0.02) {
         audit.rejected += 1;
@@ -306,7 +267,7 @@ function facade(windows, a, b, baseA, baseB, topA, topB, seed, spacing, nx, nz, 
       windows.push({
         x, z, y,
         angle: Math.atan2(nx, nz),
-        width, height,
+        width, height, style,
         color: glassColors[tint > 0.92 ? 4 : Math.floor(tint * 4)],
       });
       audit.placed += 1;
@@ -326,7 +287,7 @@ export async function buildBuildings({
   });
   const districts = new Map();
   const windowTiles = new Map();
-  const glazing = windowMaterials();
+  const glazing = createWindowMaterial();
   const collisionPolygons = [];
   const windows = [];
   const windowAudit = { placed: 0, buried: 0, rejected: 0 };
@@ -369,12 +330,22 @@ export async function buildBuildings({
     const roofOf = spec.roofOf
       ?? ((x, z) => seat.floorY + spec.height + (spec.ridge ? spec.ridge(x, z) : 0));
     const batch = spec.batch ?? targetFor(polygon.outer[0], spec.role);
-    addRoof(batch.roofs, polygon, roofOf, roofTint);
+    addRoof(batch.roofs, polygon, roofOf, roofTint, true, spec.ridgeOffset);
     const skirtY = spec.skirtY ?? seat.skirtY;
     if (spec.overhead) addRoof(batch.roofs, polygon, () => skirtY, roofTint, false);
     for (const ring of [polygon.outer, ...polygon.holes]) {
       for (let i = 0; i < ring.length; i++) {
-        rememberEdge(polygon, ring[i], ring[(i + 1) % ring.length], skirtY, roofOf, spec);
+        const a = ring[i], b = ring[(i + 1) % ring.length];
+        const from = spec.ridgeOffset?.(a.x, a.z);
+        const to = spec.ridgeOffset?.(b.x, b.z);
+        if (from * to < 0) {
+          const t = from / (from - to);
+          const crossing = { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
+          rememberEdge(polygon, a, crossing, skirtY, roofOf, spec);
+          rememberEdge(polygon, crossing, b, skirtY, roofOf, spec);
+        } else {
+          rememberEdge(polygon, a, b, skirtY, roofOf, spec);
+        }
       }
     }
     if (spec.collide || spec.overhead) {
@@ -425,14 +396,14 @@ export async function buildBuildings({
       }
       const axis = longestAxis(polygon.outer);
       const half = halfWidth(polygon.outer, axis, seat.cx, seat.cz);
-      const ridge = ridgeM > 0 ? (x, z) => {
-        const distance = Math.abs((x - seat.cx) * axis.px + (z - seat.cz) * axis.pz);
-        return ridgeM * (1 - Math.min(1, distance / half));
-      } : null;
+      const ridgeOffset = ridgeM > 0 && !separate
+        ? (x, z) => (x - seat.cx) * axis.px + (z - seat.cz) * axis.pz : undefined;
+      const ridge = ridgeOffset
+        ? (x, z) => ridgeM * (1 - Math.min(1, Math.abs(ridgeOffset(x, z)) / half)) : null;
       addMass(polygon, {
-        id, height, ridge, color, role, batch, seat, address: record?.address,
+        id, height: ridge ? height - ridgeM : height, ridge, ridgeOffset, color, role, batch, seat, address: record?.address, year: record?.year,
         windowList: batch?.windows ?? null,
-        windows: role === 'playable' && !record?.garage && height >= 4 && Math.abs(ringArea(polygon.outer)) > 80,
+        windows: role === 'playable' && !record?.garage && height >= 4 && Math.abs(ringArea(polygon.outer)) > (record?.year && record.year < 1940 ? 38 : 80),
         spacing: 5.6,
         seed: id,
         collide: true,
@@ -552,9 +523,10 @@ export async function buildBuildings({
       }
       if (edge.windows && Math.min(segTopA, segTopB) - Math.max(baseA, baseB) > 2.2) {
         const list = edge.windowList ?? windows;
+        const style = edge.year && edge.year < 1940 ? 0 : edge.year >= 1975 ? 1 : 2 + edge.id % 2;
+        const spacing = style === 0 ? 3.1 : detailed ? Math.min(edge.spacing, 3.65) : edge.spacing;
         facade(list, { x: ax, z: az }, { x: bx, z: bz }, baseA, baseB, segTopA, segTopB,
-          edge.seed + segment, detailed ? Math.min(edge.spacing, 3.35) : edge.spacing,
-          edge.nx, edge.nz, sampleGameY, windowAudit, detailed);
+          edge.seed + segment, spacing, edge.nx, edge.nz, sampleGameY, windowAudit, detailed, style);
       }
     }
   }
@@ -567,7 +539,7 @@ export async function buildBuildings({
   for (const { group: landmarkGroup, walls, roofs, windows: landmarkWindows } of separateGroups.values()) {
     buildMesh(landmarkGroup, walls, wallMaterial, 'Landmark walls', true);
     buildMesh(landmarkGroup, roofs, roofMaterial, 'Landmark roofs', true);
-    addWindows(landmarkGroup, landmarkWindows ?? [], glazing);
+    addWindowBatch(landmarkGroup, landmarkWindows ?? [], glazing);
     group.add(landmarkGroup);
   }
   for (const window of windows) {
@@ -575,7 +547,7 @@ export async function buildBuildings({
     if (!windowTiles.has(key)) windowTiles.set(key, []);
     windowTiles.get(key).push(window);
   }
-  for (const tile of windowTiles.values()) addWindows(group, tile, glazing);
+  for (const tile of windowTiles.values()) addWindowBatch(group, tile, glazing);
   const frontages = addFrontages(group, edges, flashing, mounting, sampleGameY);
   onProgress?.(features.length, features.length);
 

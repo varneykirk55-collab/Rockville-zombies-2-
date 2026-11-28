@@ -76,15 +76,15 @@ export function createScene(viewport) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, touch ? 1.35 : 1.75));
   renderer.setClearColor(sky);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.07;
+  renderer.toneMappingExposure = 1.06;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
   viewport.append(renderer.domElement);
 
-  scene.add(new THREE.HemisphereLight(0xd5e4ff, 0xc8b6a1, 1.97));
-  const sun = new THREE.DirectionalLight(0xffedd3, 2.68);
-  sun.position.set(junction.x + 98, 140, junction.z + 85);
+  scene.add(new THREE.HemisphereLight(0xdce8ff, 0xbbad95, 1.69));
+  const sun = new THREE.DirectionalLight(0xffefd9, 3.03);
+  sun.position.set(junction.x + 111, 140, junction.z + 68);
   sun.target.position.set(junction.x, 0, junction.z);
   sun.castShadow = true;
   sun.shadow.mapSize.setScalar(touch ? 1024 : 2048);
@@ -113,6 +113,6 @@ export function createScene(viewport) {
 export function alignSun(sun, sampleGameY) {
   const y = sampleGameY(junction.x, junction.z);
   sun.target.position.set(junction.x, y + 8, junction.z);
-  sun.position.set(junction.x + 98, y + 150, junction.z + 85);
+  sun.position.set(junction.x + 111, y + 150, junction.z + 68);
   sun.shadow.camera.updateProjectionMatrix();
 }

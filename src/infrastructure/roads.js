@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { DOWNTOWN, METRO_SPAN, ROAD_CENTERLINES } from '../config.js';
 import { lonLatToWorld } from '../utils.js';
 import { addRoadDetails } from '../environment/road-dressing.js';
+import { createPavementMaterial } from '../environment/materials.js';
 
 const junction = lonLatToWorld(DOWNTOWN.longitude, DOWNTOWN.latitude);
 
@@ -203,12 +204,13 @@ export function addStreets(world, maps, terrain, features) {
       }
     }
   }
-  addRoadMesh(world, 'Concrete sidewalks', terrain.drapeTriangles(walks, 0.028),
-    new THREE.MeshStandardMaterial({ ...maps.concrete, color: 0xc5beb0 }), 2);
-  addRoadMesh(world, 'Asphalt streets', terrain.drapeTriangles(roads, 0.045),
-    new THREE.MeshStandardMaterial({
-      ...maps.asphalt, color: 0xb9b8af,
-    }), 5);
+  // Overlap is visible where the streets meet at a steep grade. Drape those
+  // triangles more tightly to preserve the small separation between surfaces.
+  const surfaceTolerance = point => Math.hypot(point.x - junction.x, point.z - junction.z) < 125 ? .006 : .025;
+  addRoadMesh(world, 'Concrete sidewalks', terrain.drapeTriangles(walks, 0.028, surfaceTolerance),
+    createPavementMaterial(maps.concrete, true), 2);
+  addRoadMesh(world, 'Asphalt streets', terrain.drapeTriangles(roads, 0.045, surfaceTolerance),
+    createPavementMaterial(maps.asphalt), 3.6);
 
   const y = sampleGameY(junction.x, junction.z);
   const point = (dx, dz) => ({ x: junction.x + dx, z: junction.z + dz, y });
@@ -229,8 +231,8 @@ export function addStreets(world, maps, terrain, features) {
   for (let stripe = -3; stripe <= 3; stripe++) {
     clippedRibbon(paint, point(stripe * 0.92, -10), point(stripe * 0.92, -12.5), 0.24, 0.07, solid, stats);
   }
-  addRoadMesh(world, 'Junction crosswalk paint', terrain.drapeTriangles(paint, 0.07),
-    new THREE.MeshStandardMaterial({ color: 0xf6e4b8, roughness: 0.82 }), 1);
+  addRoadMesh(world, 'Junction crosswalk paint', terrain.drapeTriangles(paint, 0.07, .006),
+    new THREE.MeshStandardMaterial({ color: 0xe6e2d6, roughness: 0.89 }), 1);
 
   const centerPaint = [];
   for (const offset of [-48, -38, -28, -18, 18, 28, 38, 48]) {
@@ -247,21 +249,29 @@ export function addStreets(world, maps, terrain, features) {
   const lampGeometry = new THREE.BoxGeometry(0.38, 0.18, 0.52);
   const polePositions = [[-23, -5.6], [17, -5.5], [39, -5.8], [9, 5.5], [-17, 5.6],
     [-42, 6.4], [-5.4, -23], [5.4, -33]];
-  for (const [dx, dz] of polePositions) {
-    const ground = sampleGameY(junction.x + dx, junction.z + dz);
-    const post = new THREE.Mesh(poleGeometry, poleMaterial);
-    post.position.set(junction.x + dx, ground + 2.55, junction.z + dz);
-    post.castShadow = true;
+  const posts = new THREE.InstancedMesh(poleGeometry, poleMaterial, polePositions.length);
+  const arms = new THREE.InstancedMesh(armGeometry, poleMaterial, polePositions.length);
+  const lamps = new THREE.InstancedMesh(lampGeometry, lampMaterial, polePositions.length);
+  const transform = new THREE.Object3D();
+  for (const [index, [dx, dz]] of polePositions.entries()) {
+    const x = junction.x + dx, z = junction.z + dz;
+    const ground = sampleGameY(x, z);
+    transform.position.set(x, ground + 2.55, z);
+    transform.rotation.y = 0;
+    transform.updateMatrix();
+    posts.setMatrixAt(index, transform.matrix);
     const alongSideStreet = Math.abs(dx) < 7;
     const inwardX = alongSideStreet ? -Math.sign(dx) : 0;
     const inwardZ = alongSideStreet ? 0 : -Math.sign(dz);
-    const arm = new THREE.Mesh(armGeometry, poleMaterial);
-    arm.position.set(junction.x + dx + inwardX * 0.42, ground + 5.04, junction.z + dz + inwardZ * 0.42);
-    if (alongSideStreet) arm.rotation.y = Math.PI / 2;
-    const luminaire = new THREE.Mesh(lampGeometry, lampMaterial);
-    luminaire.position.set(junction.x + dx + inwardX * 0.90, ground + 5.01, junction.z + dz + inwardZ * 0.90);
-    luminaire.rotation.y = arm.rotation.y;
-    world.add(post, arm, luminaire);
+    transform.rotation.y = alongSideStreet ? Math.PI / 2 : 0;
+    transform.position.set(x + inwardX * .42, ground + 5.04, z + inwardZ * .42);
+    transform.updateMatrix();
+    arms.setMatrixAt(index, transform.matrix);
+    transform.position.set(x + inwardX * .9, ground + 5.01, z + inwardZ * .9);
+    transform.updateMatrix();
+    lamps.setMatrixAt(index, transform.matrix);
   }
+  posts.castShadow = true;
+  world.add(posts, arms, lamps);
   return { ...stats, details: addRoadDetails(world, terrain, solid) };
 }

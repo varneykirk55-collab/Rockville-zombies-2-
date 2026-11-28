@@ -10,12 +10,13 @@ const corridors = [
   { x:-241, z:-95, reach:63, kind:'double' }, // Washington Street
 ];
 const intersections = [[89,211],[171,211],[251,211],[83,100]];
-const crosswalks = [[89,203,0,1,7],[89,221,0,1,7],[171,200,0,1,6]];
+// Helen Heneghan Way uses the crosswalks in the base junction geometry.
+const crosswalks = [[89,203,0,1,7],[89,221,0,1,7]];
 const streetPaths = ROAD_CENTERLINES.map(([width, points]) =>
   ({ width, points:points.map(v=>lonLatToWorld(...v)) }));
 
 function tessellate(terrain, vertices, lift) {
-  const points=terrain.drapeTriangles(vertices,lift);
+  const points=terrain.drapeTriangles(vertices,lift,.006);
   if(!points.length) return null;
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(points,3));
@@ -68,7 +69,7 @@ export function addRoadDetails(world, terrain, solid) {
         if(margin>8||end<len-8||kind==='divided')continue;
         for(const [dist,side] of [[7,1],[len-7,-1]]){
           const px=a.x+tx*dist+tz*side*width/2,pz=a.z+tz*dist-tx*side*width/2;
-          if(intersections.some(([jx,jz])=>Math.hypot(px-jx,pz-jz)<11)&&
+          if(intersections.some(([jx,jz])=>jx!==171&&Math.hypot(px-jx,pz-jz)<11)&&
             shape(white,px,pz,tx,tz,.29,width-.35))stats.stopBars++;
         }
       }
