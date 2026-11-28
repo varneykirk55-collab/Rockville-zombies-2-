@@ -66,7 +66,7 @@ export function createTerrain(terrain, boundaryGeoJson) {
       : y11 + (y01 - y11) * (1 - tx) + (y10 - y11) * (1 - tz);
   }
 
-  function drapeTriangles(positions, lift) {
+  function drapeTriangles(positions, lift, tolerance = 0.025) {
     const result = [];
     function emit(polygon) {
       const a = polygon[0];
@@ -79,6 +79,7 @@ export function createTerrain(terrain, boundaryGeoJson) {
     for (let i = 0; i < positions.length; i += 9) {
       const triangle = [0, 3, 6].map(offset => ({ x: positions[i + offset], z: positions[i + offset + 2] }));
       const [a, b, c] = triangle;
+      const maxDeviation = typeof tolerance === 'function' ? tolerance(a) : tolerance;
       const divisor = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x);
       if (Math.abs(divisor) < 1e-8) continue;
       const start = result.length;
@@ -106,7 +107,7 @@ export function createTerrain(terrain, boundaryGeoJson) {
         const x = result[j] - a.x, z = result[j + 2] - a.z;
         const u = (x * (c.z - a.z) - z * (c.x - a.x)) / divisor;
         const v = ((b.x - a.x) * z - (b.z - a.z) * x) / divisor;
-        if (Math.abs(aY + dyB * u + dyC * v - result[j + 1]) <= 0.025) continue;
+        if (Math.abs(aY + dyB * u + dyC * v - result[j + 1]) <= maxDeviation) continue;
         needsSplit = true;
         break;
       }
